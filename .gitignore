@@ -1,0 +1,27 @@
+# Build Output
+build/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.dll
+*.exp
+Out/
+out/
+bin/
+
+# IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Python
+__pycache__/
+venv/
+.env
+
+# System
+.DS_Store
+Thumbs.db
