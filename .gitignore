@@ -25,3 +25,6 @@ venv/
 # System
 .DS_Store
 Thumbs.db
+
+# Engine Binaries
+tools/

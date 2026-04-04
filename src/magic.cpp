@@ -133,7 +133,7 @@ namespace Magics {
             std::fill(used.begin(), used.end(), 0ULL);
             bool fail = false;
             for (int i = 0; i < num_occupancies; i++) {
-                int index = (occupancies[i] * magic) >> m;
+                int index = static_cast<int>((occupancies[i] * magic) >> m);
                 if (used[index] == 0) {
                     used[index] = attacks[i];
                 } else if (used[index] != attacks[i]) {
@@ -164,14 +164,14 @@ namespace Magics {
             int num_b_occ = 1 << b_bits;
             for (int i = 0; i < num_b_occ; i++) {
                 Bitboard occ = set_occupancy(i, b_bits, bishop_masks[sq]);
-                int idx = (occ * bishop_magics[sq]) >> bishop_shifts[sq];
+                int idx = static_cast<int>((occ * bishop_magics[sq]) >> bishop_shifts[sq]);
                 bishop_table[sq][idx] = get_bishop_attacks_slow(static_cast<Square>(sq), occ);
             }
             
             int num_r_occ = 1 << r_bits;
             for (int i = 0; i < num_r_occ; i++) {
                 Bitboard occ = set_occupancy(i, r_bits, rook_masks[sq]);
-                int idx = (occ * rook_magics[sq]) >> rook_shifts[sq];
+                int idx = static_cast<int>((occ * rook_magics[sq]) >> rook_shifts[sq]);
                 rook_table[sq][idx] = get_rook_attacks_slow(static_cast<Square>(sq), occ);
             }
         }

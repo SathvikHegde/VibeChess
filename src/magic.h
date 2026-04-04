@@ -21,13 +21,13 @@ namespace Magics {
     
     inline Bitboard get_bishop_attacks(Square sq, Bitboard blockers) {
         blockers &= bishop_masks[sq];
-        int index = (blockers * bishop_magics[sq]) >> bishop_shifts[sq];
+        int index = static_cast<int>((blockers * bishop_magics[sq]) >> bishop_shifts[sq]);
         return bishop_table[sq][index];
     }
     
     inline Bitboard get_rook_attacks(Square sq, Bitboard blockers) {
         blockers &= rook_masks[sq];
-        int index = (blockers * rook_magics[sq]) >> rook_shifts[sq];
+        int index = static_cast<int>((blockers * rook_magics[sq]) >> rook_shifts[sq]);
         return rook_table[sq][index];
     }
 }
