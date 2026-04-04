@@ -78,13 +78,26 @@ namespace Search {
     }
 
     int quiescence_search(Board& board, int alpha, int beta) {
-        global_nodes++;
-        if (time_is_up) return 0;
+        global_nodes.fetch_add(1, std::memory_order_relaxed);
+        if (time_is_up.load(std::memory_order_relaxed)) return 0;
         check_time();
         
+        int alpha_orig = alpha;
+        uint64_t hash = TT::generate_hash(board);
+        int tt_score;
+        Move tt_move;
+        
+        // Depth 0 ensures we don't accidentally pull main search nodes improperly, 
+        // though TT probing logic generally ignores smaller depth hits.
+        if (TT::probe(hash, 0, alpha, beta, tt_score, tt_move)) {
+            return tt_score;
+        }
+        
         int stand_pat = Eval::evaluate(board);
+        int best_score = stand_pat;
         
         if (stand_pat >= beta) {
+            TT::record(hash, 0, stand_pat, HASH_BETA, Move());
             return beta;
         }
         if (alpha < stand_pat) {
@@ -113,7 +126,11 @@ namespace Search {
             if (next.make_move(pair.second)) {
                 int score = -quiescence_search(next, -beta, -alpha);
                 
+                if (score > best_score) {
+                    best_score = score;
+                }
                 if (score >= beta) {
+                    TT::record(hash, 0, best_score, HASH_BETA, pair.second);
                     return beta;
                 }
                 if (score > alpha) {
@@ -121,6 +138,9 @@ namespace Search {
                 }
             }
         }
+        
+        HashFlag flag = (best_score > alpha_orig) ? HASH_EXACT : HASH_ALPHA;
+        TT::record(hash, 0, best_score, flag, Move());
         return alpha;
     }
 
@@ -208,6 +228,14 @@ namespace Search {
             return a.first > b.first;
         });
         
+        bool futility_pruning = false;
+        int futility_margin[4] = { 0, 150, 300, 500 }; 
+        if (depth <= 3 && !in_check && abs(alpha) < INF - 100) {
+            if (Eval::evaluate(board) + futility_margin[depth] <= alpha) {
+                futility_pruning = true;
+            }
+        }
+        
         int legal_moves = 0;
         int best_score = -INF;
         Move best_move_for_this_node;
@@ -215,10 +243,19 @@ namespace Search {
         bool first = true;
 
         for (const auto& pair : scored_moves) {
+            bool is_quiet = !pair.second.is_capture() && !pair.second.is_promotion();
+            
+            // --- LATE MOVE PRUNING (LMP) ---
+            // If we've already searched "enough" moves at a shallow depth, assume the rest are useless
+            if (depth <= 4 && !in_check && is_quiet && move_count > (3 + depth * 3)) {
+                continue; 
+            }
+            
             Board next = board; // copy
             if (next.make_move(pair.second)) {
                 legal_moves++;
                 move_count++;
+                
                 int extension = 0;
                 // --- CHECK EXTENSION ---
                 Square enemy_king_sq = next.get_king_square(next.side_to_move);
@@ -226,12 +263,18 @@ namespace Search {
                     extension = 1;
                 }
                 
+                // --- FUTILITY PRUNING ---
+                // If we are futilly behind, skip quiet moves that won't deliver check 
+                if (futility_pruning && is_quiet && extension == 0 && best_score > -INF) {
+                    if (pair.second.to_string() != tt_move.to_string()) {
+                        continue; 
+                    }
+                }
+                
                 int new_depth = depth - 1 + extension;
                 
                 int score;
                 // --- LATE MOVE REDUCTION (LMR) ---
-                bool is_quiet = !pair.second.is_capture() && !pair.second.is_promotion();
-                
                 if (depth >= 3 && move_count > 4 && is_quiet && !in_check && extension == 0) {
                     score = -alpha_beta(next, new_depth - 1, -alpha - 1, -alpha);
                     if (score > alpha) {
@@ -326,11 +369,12 @@ namespace Search {
                 return a.first > b.first;
             });
             
+            int delta = 35;
             int alpha = -INF;
             int beta = INF;
             if (current_depth >= 4) {
-                alpha = last_score - 35; // Aspiration Window
-                beta = last_score + 35;
+                alpha = std::max(-INF, last_score - delta);
+                beta = std::min(INF, last_score + delta);
             }
 
             int best_score;
@@ -372,12 +416,14 @@ namespace Search {
 
                 if (time_is_up) break; 
 
-                // Fail-Low or Fail-High on Aspiration Windows
+                // --- INCREMENTAL ASPIRATION WINDOW WIDENING ---
                 if (best_score <= alpha && alpha != -INF) {
-                    alpha = -INF; // Widen bracket and re-search!
+                    delta *= 2;
+                    alpha = std::max(-INF, last_score - delta);
                     continue;
                 } else if (best_score >= beta && beta != INF) {
-                    beta = INF; // Widen bracket and re-search!
+                    delta *= 2;
+                    beta = std::min(INF, last_score + delta);
                     continue;
                 }
                 break; // Score successfully landed inside the bracket!

@@ -194,6 +194,13 @@ namespace Eval {
             
             for (int p = 0; p < 6; ++p) {
                 Bitboard pieces = board.pieces[us][p];
+                
+                // --- BISHOP PAIR BONUS ---
+                if (p == BISHOP && Bitboards::count_bits(pieces) >= 2) {
+                    mg_score += sign * 50;
+                    eg_score += sign * 50;
+                }
+                
                 while (pieces) {
                     int sq = Bitboards::pop_lsb(pieces);
                     // Arrays are written visually (Rank 8 at index 0). 
@@ -229,6 +236,35 @@ namespace Eval {
                             mg_score += sign * (relative_rank * 10);
                             eg_score += sign * (relative_rank * relative_rank * 5); 
                         }
+                    } else if (p == ROOK) {
+                        int f = Types::file_of(static_cast<Square>(sq));
+                        Bitboard our_pawns = (us == WHITE) ? white_pawns : black_pawns;
+                        Bitboard enemy_pawns = (us == WHITE) ? black_pawns : white_pawns;
+                        
+                        // Semi-open file
+                        if ((our_pawns & file_masks[f]) == 0) {
+                            mg_score += sign * 15;
+                            eg_score += sign * 15;
+                            // Fully-open file
+                            if ((enemy_pawns & file_masks[f]) == 0) {
+                                mg_score += sign * 15; // +30 total
+                                eg_score += sign * 15;
+                            }
+                        }
+                        
+                        // 7th Rank (Pig on the 7th!)
+                        int r = Types::rank_of(static_cast<Square>(sq));
+                        if ((us == WHITE && r == 6) || (us == BLACK && r == 1)) {
+                            mg_score += sign * 30;
+                            // It's dramatically more powerful in the endgame! 
+                            eg_score += sign * 50;
+                        }
+                        
+                        Bitboard blockers = board.colors[WHITE] | board.colors[BLACK];
+                        Bitboard attacks = MoveGen::get_rook_attacks(static_cast<Square>(sq), blockers);
+                        int mobility = Bitboards::count_bits(attacks & ~board.colors[us]);
+                        mg_score += sign * (mobility * 2);
+                        eg_score += sign * (mobility * 3);
                     } else if (p == KNIGHT || p == BISHOP) {
                         // --- Piece Mobility ---
                         // A simple pseudo-mobility bonus based on Popcount of attacks!
