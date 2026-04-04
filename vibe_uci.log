@@ -5,5 +5,5 @@ SEND: readyok
 RECV: position startpos moves e2e4 e7e5
 RECV: go movetime 500
 SEARCH_START: depth=0 time=450
-SEND: bestmove b1c3
+SEND: bestmove g1f3
 RECV: quit

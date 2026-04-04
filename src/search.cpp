@@ -189,24 +189,42 @@ namespace Search {
         int best_score = -INF;
         Move best_move_for_this_node;
         int move_count = 0;
+        bool first = true;
 
         for (const auto& pair : scored_moves) {
             Board next = board; // copy
             if (next.make_move(pair.second)) {
                 legal_moves++;
                 move_count++;
+                int extension = 0;
+                // --- CHECK EXTENSION ---
+                Square enemy_king_sq = next.get_king_square(next.side_to_move);
+                if (MoveGen::is_square_attacked(next, enemy_king_sq, board.side_to_move)) {
+                    extension = 1;
+                }
+                
+                int new_depth = depth - 1 + extension;
                 
                 int score;
                 // --- LATE MOVE REDUCTION (LMR) ---
                 bool is_quiet = !pair.second.is_capture() && !pair.second.is_promotion();
                 
-                if (depth >= 3 && move_count > 4 && is_quiet && !in_check) {
-                    score = -alpha_beta(next, depth - 2, -alpha - 1, -alpha);
+                if (depth >= 3 && move_count > 4 && is_quiet && !in_check && extension == 0) {
+                    score = -alpha_beta(next, new_depth - 1, -alpha - 1, -alpha);
                     if (score > alpha) {
-                        score = -alpha_beta(next, depth - 1, -beta, -alpha);
+                        score = -alpha_beta(next, new_depth, -beta, -alpha);
                     }
                 } else {
-                    score = -alpha_beta(next, depth - 1, -beta, -alpha);
+                    if (first) {
+                        score = -alpha_beta(next, new_depth, -beta, -alpha);
+                        first = false;
+                    } else {
+                        // --- PRINCIPAL VARIATION SEARCH (PVS) ---
+                        score = -alpha_beta(next, new_depth, -alpha - 1, -alpha);
+                        if (score > alpha && score < beta) {
+                            score = -alpha_beta(next, new_depth, -beta, -alpha);
+                        }
+                    }
                 }
                 
                 if (time_is_up) return 0;
@@ -275,6 +293,8 @@ namespace Search {
                 for (int t = 0; t < 64; t++)
                     history[c][f][t] = 0;
 
+        int last_score = 0;
+
         for (int current_depth = 1; current_depth <= max_depth; ++current_depth) {
             std::vector<Move> moves = MoveGen::generate_moves(board);
             
@@ -291,29 +311,68 @@ namespace Search {
                 return a.first > b.first;
             });
             
-            int best_score = -INF;
+            int alpha = -INF;
+            int beta = INF;
+            if (current_depth >= 4) {
+                alpha = last_score - 35; // Aspiration Window
+                beta = last_score + 35;
+            }
+
+            int best_score;
             Move best_move_for_depth;
             bool has_move = false;
 
-            for (const auto& pair : scored_moves) {
-                Board next = board; // copy
-                if (next.make_move(pair.second)) {
-                    int score = -alpha_beta(next, current_depth - 1, -INF, INF);
-                    
-                    if (time_is_up) break;
+            while (true) {
+                best_score = -INF;
+                has_move = false;
+                bool first = true;
+                int loop_alpha = alpha;
 
-                    if (score > best_score || !has_move) { 
-                        best_score = score;
-                        best_move_for_depth = pair.second;
-                        has_move = true;
+                for (const auto& pair : scored_moves) {
+                    Board next = board; // copy
+                    if (next.make_move(pair.second)) {
+                        int score;
+                        if (first) {
+                            score = -alpha_beta(next, current_depth - 1, -beta, -loop_alpha);
+                            first = false;
+                        } else {
+                            score = -alpha_beta(next, current_depth - 1, -loop_alpha - 1, -loop_alpha);
+                            if (score > loop_alpha && score < beta) {
+                                score = -alpha_beta(next, current_depth - 1, -beta, -loop_alpha);
+                            }
+                        }
+                        
+                        if (time_is_up) break;
+
+                        if (score > best_score || !has_move) { 
+                            best_score = score;
+                            best_move_for_depth = pair.second;
+                            has_move = true;
+                        }
+                        if (score > loop_alpha) {
+                            loop_alpha = score;
+                        }
                     }
                 }
+
+                if (time_is_up) break; 
+
+                // Fail-Low or Fail-High on Aspiration Windows
+                if (best_score <= alpha && alpha != -INF) {
+                    alpha = -INF; // Widen bracket and re-search!
+                    continue;
+                } else if (best_score >= beta && beta != INF) {
+                    beta = INF; // Widen bracket and re-search!
+                    continue;
+                }
+                break; // Score successfully landed inside the bracket!
             }
 
             if (time_is_up) break; 
 
             if (has_move) {
                 best_move_overall = best_move_for_depth;
+                last_score = best_score;
             }
         }
 

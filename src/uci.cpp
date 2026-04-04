@@ -74,6 +74,7 @@ namespace UCI {
                 int depth = 0; // 0 implies we search infinitely until time is up
                 long long time_allocated = -1;
                 int wtime = 0, btime = 0, movetime = 0;
+                int winc = 0, binc = 0;
                 
                 std::string token;
                 while (iss >> token) {
@@ -82,6 +83,8 @@ namespace UCI {
                     else if (token == "wtime") iss >> wtime;
                     else if (token == "btime") iss >> btime;
                     else if (token == "movetime") iss >> movetime;
+                    else if (token == "winc") iss >> winc;
+                    else if (token == "binc") iss >> binc;
                 }
                 
                 if (movetime > 0) {
@@ -89,8 +92,12 @@ namespace UCI {
                     if (time_allocated < 10) time_allocated = 10;
                 } else if (wtime > 0 || btime > 0) {
                     int my_time = (board.side_to_move == WHITE) ? wtime : btime;
-                    time_allocated = (my_time / 40) - 50; 
+                    int my_inc = (board.side_to_move == WHITE) ? winc : binc;
+                    
+                    time_allocated = (my_time / 40) + (my_inc / 2) - 50; 
                     if (time_allocated < 50) time_allocated = 50;
+                    if (time_allocated > my_time) time_allocated = my_time - 50;
+                    if (time_allocated <= 0) time_allocated = 10;
                 } else if (depth == 0) {
                     depth = 5; // Unbound fallback
                 }
