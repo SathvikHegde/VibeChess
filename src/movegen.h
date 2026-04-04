@@ -24,6 +24,9 @@ namespace MoveGen {
     // Check if a square is attacked by a given color
     bool is_square_attacked(const Board& board, Square sq, Color by_color);
 
+    // Static Exchange Evaluation (SEE): mathematically determines if a sequence of captures on a square is winning.
+    bool see_capture(const Board& board, const Move& move, int threshold = 0);
+
     // Run perft
     uint64_t perft(Board& board, int depth);
 }

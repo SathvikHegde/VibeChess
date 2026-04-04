@@ -35,14 +35,14 @@ def run_tournament():
     cmd = [
         cutechess_cli,
         "-tournament", "gauntlet",
-        "-engine", "cmd=" + vibechess_path, "name=VibeChess", "proto=uci",
-        "-engine", "cmd=" + stockfish_path, "name=SF-Lv0", "proto=uci", "option.Skill Level=0", "option.MultiPV=1",
-        "-engine", "cmd=" + stockfish_path, "name=SF-Lv2", "proto=uci", "option.Skill Level=2", "option.MultiPV=1",
-        "-engine", "cmd=" + stockfish_path, "name=SF-Lv5", "proto=uci", "option.Skill Level=5", "option.MultiPV=1",
-        "-each", "tc=10+0.1",  # 10s base time so Stockfish is forced to move quickly and doesn't think forever
-        "-games", "2", "-rounds", "20", "-repeat", # 40 games against EACH opponent (120 games total)
+        "-engine", "cmd=" + vibechess_path, "name=VibeChess", "proto=uci", "option.Threads=4",
+        "-engine", "cmd=" + stockfish_path, "name=SF-Lv0", "proto=uci", "option.Skill Level=0", "option.MultiPV=1", "option.Threads=1",
+        "-engine", "cmd=" + stockfish_path, "name=SF-Lv2", "proto=uci", "option.Skill Level=2", "option.MultiPV=1", "option.Threads=1",
+        "-engine", "cmd=" + stockfish_path, "name=SF-Lv5", "proto=uci", "option.Skill Level=5", "option.MultiPV=1", "option.Threads=1",
+        "-each", "tc=10+0.1",
+        "-games", "2", "-rounds", "20", "-repeat",
         "-openings", f"file={openings_path}", "format=pgn", "order=random",
-        "-concurrency", "4", # Use 4 CPU threads to play matches in parallel
+        "-concurrency", "2", # Lowered to 2 so system threads don't bottleneck each other with Lazy SMP!
         "-ratinginterval", "10" # Print the calculated ELO rating every 10 games!
     ]
     

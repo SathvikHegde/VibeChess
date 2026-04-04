@@ -5,14 +5,18 @@
 #include <algorithm>
 #include <vector>
 #include <chrono>
+#include <thread>
+#include <atomic>
 
 namespace Search {
 
     const int INF = 32000;
     
+    int NUMBER_OF_THREADS = 1;
+    
     long long end_time_ms = 0;
-    bool time_is_up = false;
-    long long global_nodes = 0;
+    std::atomic<bool> time_is_up(false);
+    std::atomic<long long> global_nodes(0);
 
     long long current_time_ms() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -21,15 +25,19 @@ namespace Search {
     }
 
     void check_time() {
-        if (global_nodes % 2048 == 0 && end_time_ms > 0) {
-            if (current_time_ms() >= end_time_ms) {
-                time_is_up = true;
+        if (end_time_ms > 0) {
+            // Using relaxed atomic load to avoid cache thrash
+            long long current_nodes = global_nodes.load(std::memory_order_relaxed);
+            if (current_nodes % 2048 == 0) {
+                if (current_time_ms() >= end_time_ms) {
+                    time_is_up.store(true, std::memory_order_relaxed);
+                }
             }
         }
     }
 
-    Move killer_moves[128][2];
-    int history[2][64][64];
+    thread_local Move killer_moves[128][2];
+    thread_local int history[2][64][64];
 
     // MVV-LVA scoring for move ordering
     int mvv_lva(const Board& board, const Move& m) {
@@ -88,7 +96,11 @@ namespace Search {
         
         for (const Move& m : moves) {
             if (m.is_capture() || m.is_promotion()) {
-                captures.push_back({mvv_lva(board, m), m});
+                // --- STATIC EXCHANGE EVALUATION PRUNING ---
+                // Only search captures in Quiescence that aren't obviously massive blunders
+                if (MoveGen::see_capture(board, m, 0)) {
+                    captures.push_back({mvv_lva(board, m), m});
+                }
             }
         }
         
@@ -135,6 +147,17 @@ namespace Search {
         Square king_sq = board.get_king_square(board.side_to_move);
         Color enemy = (board.side_to_move == WHITE) ? BLACK : WHITE;
         bool in_check = MoveGen::is_square_attacked(board, king_sq, enemy);
+
+        // --- REVERSE FUTILITY PRUNING (RFP) / STATIC NULL MOVE PRUNING ---
+        // If we are at a shallow depth and our static evaluation puts us MASSIVELY ahead of beta,
+        // it is highly unlikely any tactical sequence will drop us below beta. We can safely prune.
+        if (!in_check && depth <= 3 && abs(beta) < INF - 100) {
+            int static_eval = Eval::evaluate(board);
+            int margin = 75 + depth * 75; // e.g., depth 2 requires +225 points
+            if (static_eval - margin >= beta) {
+                return static_eval;
+            }
+        }
 
         // --- NULL MOVE PRUNING ---
         // Avoid Zugzwang vulnerabilities by ensuring we have pieces other than pawns to move
@@ -272,15 +295,7 @@ namespace Search {
         return best_score;
     }
 
-    Move find_best_move(Board& board, int target_depth, long long time_allocated_ms) {
-        time_is_up = false;
-        global_nodes = 0;
-        if (time_allocated_ms > 0) {
-            end_time_ms = current_time_ms() + time_allocated_ms;
-        } else {
-            end_time_ms = 0;
-        }
-
+    void search_worker(Board board, int target_depth, Move* out_best_move) {
         Move best_move_overall;
         int max_depth = (target_depth > 0) ? target_depth : 64;
 
@@ -376,6 +391,39 @@ namespace Search {
             }
         }
 
-        return best_move_overall;
+        if (out_best_move) {
+            *out_best_move = best_move_overall;
+        }
+    }
+
+    Move find_best_move(Board& board, int target_depth, long long time_allocated_ms) {
+        time_is_up.store(false, std::memory_order_relaxed);
+        global_nodes.store(0, std::memory_order_relaxed);
+        
+        if (time_allocated_ms > 0) {
+            end_time_ms = current_time_ms() + time_allocated_ms;
+        } else {
+            end_time_ms = 0;
+        }
+
+        Move best_move;
+        std::vector<std::thread> workers;
+        
+        // Spawn helper threads
+        for (int i = 1; i < NUMBER_OF_THREADS; i++) {
+            workers.emplace_back(std::thread([&, target_depth]() {
+                search_worker(board, target_depth, nullptr);
+            }));
+        }
+        
+        // Thread 0 execution
+        search_worker(board, target_depth, &best_move);
+        
+        // Wait for all bounds to finish. (Helper threads will break out identical to Thread 0 since time_is_up is shared)
+        for (auto& w : workers) {
+            if (w.joinable()) w.join();
+        }
+
+        return best_move;
     }
 }

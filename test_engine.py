@@ -22,9 +22,12 @@ while True:
             if "readyok" in line:
                 break
     except:
-        break
-        
-send("position startpos moves e2e4 e7e5")
+        send("isready")
+    
+    # Enable Lazy SMP!
+    send("setoption name Threads value 4")
+    
+    send("position startpos moves e2e4 e7e5")
 send("go movetime 500")
 
 time.sleep(1)

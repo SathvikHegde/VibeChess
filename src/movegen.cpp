@@ -1,5 +1,7 @@
 #include "movegen.h"
 #include "magic.h"
+#include "board.h"
+#include "evaluate.h"
 #include <iostream>
 
 namespace MoveGen {
@@ -246,5 +248,44 @@ namespace MoveGen {
             }
         }
         return nodes;
+    }
+
+    bool see_capture(const Board& board, const Move& move, int threshold) {
+        if (!move.is_capture()) return true;
+
+        Square to = move.to();
+        Square from = move.from();
+        
+        Color enemy = (board.side_to_move == WHITE) ? BLACK : WHITE;
+        PieceType victim = NO_PIECE_TYPE;
+        for (int p = 0; p <= 5; ++p) {
+            if (Bitboards::get_bit(board.pieces[enemy][p], to)) {
+                victim = static_cast<PieceType>(p); break;
+            }
+        }
+        
+        PieceType attacker = NO_PIECE_TYPE;
+        for (int p = 0; p <= 5; ++p) {
+            if (Bitboards::get_bit(board.pieces[board.side_to_move][p], from)) {
+                attacker = static_cast<PieceType>(p); break;
+            }
+        }
+        
+        if (victim == NO_PIECE_TYPE && move.flags() != EP_CAPTURE) return true;
+        
+        int initial_gain = (move.flags() == EP_CAPTURE) ? Eval::piece_values[PAWN] : Eval::piece_values[victim];
+        if (move.is_promotion()) initial_gain += Eval::piece_values[QUEEN] - Eval::piece_values[PAWN]; 
+        
+        if (initial_gain - Eval::piece_values[attacker] >= threshold) {
+            return true;
+        }
+        
+        Bitboard pawns = board.pieces[enemy][PAWN];
+        Bitboard pawn_defenders = (enemy == WHITE) ? MoveGen::pawn_attacks[BLACK][to] : MoveGen::pawn_attacks[WHITE][to];
+        if ((pawns & pawn_defenders) != 0 && initial_gain < Eval::piece_values[attacker]) {
+            return false;
+        }
+
+        return true; 
     }
 }

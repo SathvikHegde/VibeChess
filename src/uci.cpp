@@ -39,6 +39,7 @@ namespace UCI {
             if (command == "uci") {
                 std::cout << "id name VibeChess" << std::endl;
                 std::cout << "id author Antigravity" << std::endl;
+                std::cout << "option name Threads type spin default 1 min 1 max 128" << std::endl;
                 std::cout << "uciok" << std::endl;
                 log << "SEND: id/uciok" << std::endl;
             } else if (command == "isready") {
@@ -46,6 +47,19 @@ namespace UCI {
                 log << "SEND: readyok" << std::endl;
             } else if (command == "ucinewgame") {
                 board.load_fen(Board::START_FEN);
+            } else if (command == "setoption") {
+                std::string token;
+                iss >> token; // "name"
+                std::string opt_name;
+                iss >> opt_name;
+                if (opt_name == "Threads") {
+                    iss >> token; // "value"
+                    int t; 
+                    if (iss >> t && t > 0 && t <= 128) {
+                        Search::NUMBER_OF_THREADS = t;
+                        log << "SET_THREADS: " << t << std::endl;
+                    }
+                }
             } else if (command == "position") {
                 std::string sub_cmd;
                 iss >> sub_cmd;
