@@ -7,7 +7,7 @@
 using Bitboard = uint64_t;
 
 // Colors
-enum Color { WHITE, BLACK, BOTH };
+enum Color { WHITE, BLACK };
 
 // Piece Types (0-5 are specific pieces, 6 is no piece)
 enum PieceType { PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, NO_PIECE_TYPE };
@@ -32,6 +32,9 @@ namespace Types {
     
     // Helper to get the file (0-7) of a square
     inline int file_of(Square sq) { return sq & 7; }
+
+    // Helper to validate a real board square (0-63)
+    inline bool is_valid_square(Square sq) { return sq >= A1 && sq <= H8; }
 
     // Helper to print a square as a string (e.g. "e4")
     inline std::string square_to_string(Square sq) {

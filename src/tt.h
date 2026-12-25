@@ -2,6 +2,7 @@
 #include "types.h"
 #include "board.h"
 #include "move.h"
+#include <atomic>
 #include <cstdint>
 
 enum HashFlag : uint8_t {
@@ -10,12 +11,10 @@ enum HashFlag : uint8_t {
     HASH_BETA = 2
 };
 
+// Lockless XOR-verified transposition table entry (16 bytes, safe for concurrent Lazy SMP access).
 struct TTEntry {
-    uint64_t key;
-    int score;
-    int depth;
-    HashFlag flag;
-    uint16_t move_data;
+    std::atomic<uint64_t> key{0};
+    std::atomic<uint64_t> data{0};
 };
 
 namespace TT {
@@ -25,9 +24,11 @@ namespace TT {
     extern uint64_t ep_keys[64];
 
     void init();
+    void resize(size_t mb);
     uint64_t generate_hash(const Board& board);
 
     void clear();
-    void record(uint64_t key, int depth, int score, HashFlag flag, Move move);
-    bool probe(uint64_t key, int depth, int alpha, int beta, int& return_score, Move& return_move);
+    void new_search();
+    void record(uint64_t key, int depth, int score, HashFlag flag, Move move, int ply = 0);
+    bool probe(uint64_t key, int depth, int alpha, int beta, int ply, int& return_score, Move& return_move, bool allow_cutoff = true);
 }

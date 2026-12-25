@@ -32,9 +32,15 @@ class Move {
     uint16_t data;
 public:
     Move() : data(0) {}
+    explicit Move(uint16_t raw_data) : data(raw_data) {}
     Move(Square from, Square to, uint16_t flags) {
         data = (from) | (to << 6) | (flags << 12);
     }
+
+    inline uint16_t raw() const { return data; }
+    inline bool is_null() const { return data == 0; }
+    inline bool operator==(const Move& other) const { return data == other.data; }
+    inline bool operator!=(const Move& other) const { return data != other.data; }
     
     inline Square from() const { return static_cast<Square>(data & 0x3F); }
     inline Square to() const { return static_cast<Square>((data >> 6) & 0x3F); }
@@ -46,8 +52,9 @@ public:
     // Promotions always have the 4th bit set (8)
     inline bool is_promotion() const { return (flags() & 8); }
     
-    // Returns UCI compatible string (e.g., "e2e4", "e7e8q")
+    // Returns UCI compatible string (e.g., "e2e4", "e7e8q", or "0000" for null move)
     std::string to_string() const {
+        if (is_null()) return "0000";
         std::string s = Types::square_to_string(from()) + Types::square_to_string(to());
         if (is_promotion()) {
             int p = flags() & 3; // 0=Knight, 1=Bishop, 2=Rook, 3=Queen

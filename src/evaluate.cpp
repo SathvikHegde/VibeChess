@@ -1,10 +1,9 @@
 #include "evaluate.h"
-#include "magic.h"
 #include "movegen.h"
 
 namespace Eval {
-    // For MVV-LVA compatibility in search.cpp
-    extern const int piece_values[6] = { 82, 337, 365, 477, 1025, 20000 };
+    // For MVV-LVA and SEE in search/movegen
+    const int piece_values[6] = { 82, 337, 365, 477, 1025, 20000 };
 
     const int mg_value[6] = { 82, 337, 365, 477, 1025,  0};
     const int eg_value[6] = { 94, 281, 297, 512,  936,  0};
@@ -58,7 +57,7 @@ namespace Eval {
         -10,  0,  0,  0,  0,  0,  0,-10,
         -10,  0,  5,  5,  5,  5,  0,-10,
          -5,  0,  5,  5,  5,  5,  0, -5,
-          0,  0,  5,  5,  5,  5,  0, -5,
+         -5,  0,  5,  5,  5,  5,  0, -5,
         -10,  5,  5,  5,  5,  5,  0,-10,
         -10,  0,  5,  0,  0,  0,  0,-10,
         -20,-10,-10, -5, -5,-10,-10,-20
@@ -121,7 +120,7 @@ namespace Eval {
         -10,  0,  0,  0,  0,  0,  0,-10,
         -10,  0,  5,  5,  5,  5,  0,-10,
          -5,  0,  5,  5,  5,  5,  0, -5,
-          0,  0,  5,  5,  5,  5,  0, -5,
+         -5,  0,  5,  5,  5,  5,  0, -5,
         -10,  5,  5,  5,  5,  5,  0,-10,
         -10,  0,  5,  0,  0,  0,  0,-10,
         -20,-10,-10, -5, -5,-10,-10,-20
@@ -145,10 +144,13 @@ namespace Eval {
     Bitboard file_masks[8];
     Bitboard adjacent_files_masks[8];
     Bitboard passed_pawn_masks[2][64];
+    Bitboard front_file_masks[2][64];
+    Bitboard shield_ranks_mask[2];
 
-    bool initialized_masks = false;
+    void init() {
+        shield_ranks_mask[WHITE] = 0x0000000000FFFF00ULL; // ranks 2 and 3
+        shield_ranks_mask[BLACK] = 0x00FFFF0000000000ULL; // ranks 7 and 6
 
-    void init_pawn_masks() {
         for (int f = 0; f < 8; ++f) {
             file_masks[f] = 0x0101010101010101ULL << f;
             adjacent_files_masks[f] = 0;
@@ -162,24 +164,26 @@ namespace Eval {
 
             passed_pawn_masks[WHITE][sq] = 0;
             passed_pawn_masks[BLACK][sq] = 0;
+            front_file_masks[WHITE][sq] = 0;
+            front_file_masks[BLACK][sq] = 0;
 
             for (int rr = r + 1; rr < 8; ++rr) {
+                front_file_masks[WHITE][sq] |= (1ULL << (rr * 8 + f));
                 passed_pawn_masks[WHITE][sq] |= (1ULL << (rr * 8 + f));
                 if (f > 0) passed_pawn_masks[WHITE][sq] |= (1ULL << (rr * 8 + (f - 1)));
                 if (f < 7) passed_pawn_masks[WHITE][sq] |= (1ULL << (rr * 8 + (f + 1)));
             }
 
             for (int rr = 0; rr < r; ++rr) {
+                front_file_masks[BLACK][sq] |= (1ULL << (rr * 8 + f));
                 passed_pawn_masks[BLACK][sq] |= (1ULL << (rr * 8 + f));
                 if (f > 0) passed_pawn_masks[BLACK][sq] |= (1ULL << (rr * 8 + (f - 1)));
                 if (f < 7) passed_pawn_masks[BLACK][sq] |= (1ULL << (rr * 8 + (f + 1)));
             }
         }
-        initialized_masks = true;
     }
 
     int evaluate(const Board& board) {
-        if (!initialized_masks) init_pawn_masks();
 
         int mg_score = 0;
         int eg_score = 0;
@@ -229,8 +233,9 @@ namespace Eval {
                             eg_score += sign * -20;
                         }
 
-                        // Passed Pawn Reward
-                        if ((enemy_pawns & passed_pawn_masks[us][sq]) == 0) {
+                        // Passed Pawn Reward (only for the foremost pawn on its file)
+                        if ((enemy_pawns & passed_pawn_masks[us][sq]) == 0 &&
+                            (our_pawns & front_file_masks[us][sq]) == 0) {
                             int r = Types::rank_of(static_cast<Square>(sq));
                             int relative_rank = (us == WHITE) ? r : (7 - r);
                             mg_score += sign * (relative_rank * 10);
@@ -280,28 +285,34 @@ namespace Eval {
                 }
             }
             
-            // --- King Safety Evaluation ---
-            int king_sq = board.get_king_square(static_cast<Color>(color));
-            int kf = Types::file_of(static_cast<Square>(king_sq));
-            
-            Bitboard enemy_rooks = board.pieces[color == WHITE ? BLACK : WHITE][ROOK] | board.pieces[color == WHITE ? BLACK : WHITE][QUEEN];
-            
-            // If King is on an open or semi-open file, and enemy has heavy pieces, heavily penalize in Middlegame!
-            Bitboard our_pawns = board.pieces[color][PAWN];
-            if ((our_pawns & file_masks[kf]) == 0 && enemy_rooks) {
-                // Open file directly in front of the King!
-                mg_score += sign * -60;
-            } else if (Bitboards::count_bits(our_pawns & file_masks[kf]) == 1 && enemy_rooks) {
-                // Semi-open (enemy pawns absent but we have one, or maybe our pawn moved far)
-                // Just penalize lack of pawn shield slightly.
-                mg_score += sign * -15;
-            }
+            // --- King Safety Evaluation (pawn shield on ranks 2/3 relative to color) ---
+            Square king_sq = board.get_king_square(us);
+            if (king_sq != NO_SQUARE) {
+                int kr = Types::rank_of(king_sq);
+                int kf = Types::file_of(king_sq);
+                bool on_home_ranks = (us == WHITE) ? (kr <= 1) : (kr >= 6);
+                Bitboard enemy_heavy = board.pieces[us == WHITE ? BLACK : WHITE][ROOK]
+                                     | board.pieces[us == WHITE ? BLACK : WHITE][QUEEN];
 
-            if (kf > 0 && (our_pawns & file_masks[kf - 1]) == 0 && enemy_rooks) {
-                mg_score += sign * -30; // Missing adjacent pawn shield
-            }
-            if (kf < 7 && (our_pawns & file_masks[kf + 1]) == 0 && enemy_rooks) {
-                mg_score += sign * -30; // Missing adjacent pawn shield
+                if (on_home_ranks && enemy_heavy) {
+                    Bitboard our_pawns = board.pieces[us][PAWN];
+                    Bitboard shield_pawns = our_pawns & shield_ranks_mask[us];
+
+                    if ((our_pawns & file_masks[kf]) == 0) {
+                        mg_score += sign * -45; // Open file directly in front of king
+                    } else if ((shield_pawns & file_masks[kf]) == 0) {
+                        mg_score += sign * -15; // Pawn moved far away from king
+                    }
+
+                    if (kf > 0) {
+                        if ((our_pawns & file_masks[kf - 1]) == 0) mg_score += sign * -25;
+                        else if ((shield_pawns & file_masks[kf - 1]) == 0) mg_score += sign * -10;
+                    }
+                    if (kf < 7) {
+                        if ((our_pawns & file_masks[kf + 1]) == 0) mg_score += sign * -25;
+                        else if ((shield_pawns & file_masks[kf + 1]) == 0) mg_score += sign * -10;
+                    }
+                }
             }
         }
         
@@ -310,7 +321,7 @@ namespace Eval {
         // Taper evaluation based on phase progress
         int eval = (mg_score * game_phase + eg_score * (24 - game_phase)) / 24;
         
-        // NegaMax paradigm returns score relative to side to move
-        return (board.side_to_move == WHITE) ? eval : -eval;
+        // NegaMax paradigm returns score relative to side to move, plus a small tempo bonus.
+        return ((board.side_to_move == WHITE) ? eval : -eval) + 10;
     }
 }

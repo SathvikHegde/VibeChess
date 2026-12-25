@@ -1,8 +1,8 @@
 #pragma once
 #include "types.h"
-#include <iostream>
+#include <bit>
+#include <cstdint>
 #include <string>
-#include <bit> // For std::popcount
 
 namespace Bitboards {
     // Helper functions for manipulating a single bitboard
@@ -53,9 +53,10 @@ public:
 
     int half_move_clock = 0;
     int full_move_number = 1;
+    uint64_t hash = 0;
 
-    // Initialize board with a FEN string
-    void load_fen(const std::string& fen);
+    // Initialize board with a FEN string. Returns false if malformed (leaving board unchanged).
+    bool load_fen(const std::string& fen);
     
     // Apply a move. Returns true if legal, false if illegal (e.g. leaves king in check)
     bool make_move(const class Move& m);
@@ -65,6 +66,7 @@ public:
 
     // Helper
     Square get_king_square(Color c) const;
+    bool is_insufficient_material() const;
 
     // Print the entire chess board state
     void print() const;

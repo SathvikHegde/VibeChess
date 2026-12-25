@@ -1,11 +1,20 @@
 #pragma once
 #include "board.h"
 #include "move.h"
-#include <atomic>
+#include <cstdint>
+#include <vector>
 
 namespace Search {
     extern int NUMBER_OF_THREADS;
     extern const int INF;
-    // Finds the best move using Minimax with Alpha-Beta Pruning
-    Move find_best_move(Board& board, int target_depth, long long time_allocated_ms = -1);
+    extern const int MAX_PLY;
+
+    // Signals any active search to stop immediately.
+    void stop();
+
+    // Sets game-history Zobrist hashes ending with the current root position.
+    void set_position_history(const std::vector<uint64_t>& hashes);
+
+    // Finds the best move using Lazy SMP Alpha-Beta search with iterative deepening.
+    Move find_best_move(Board& board, int target_depth, long long time_allocated_ms = -1, long long node_limit = -1);
 }

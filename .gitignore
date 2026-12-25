@@ -26,5 +26,8 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Engine Binaries
+# Engine Binaries & Test Artifacts
 tools/
+*.log
+config.json
+temp.zip

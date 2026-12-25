@@ -1,7 +1,8 @@
 #include "tt.h"
-#include "search.h"
+#include <algorithm>
+#include <cstddef>
+#include <memory>
 #include <random>
-#include <vector>
 
 namespace TT {
     uint64_t piece_keys[2][6][64];
@@ -9,9 +10,47 @@ namespace TT {
     uint64_t castling_keys[16];
     uint64_t ep_keys[64];
 
-    // Number of elements in our hash table. (2^20 entries = ~1 million entries, ~16MB RAM)
-    const int TT_SIZE = 1048576;
-    std::vector<TTEntry> table;
+    // Power-of-two table size (default: 16 MB = 2^20 * 16 bytes)
+    size_t tt_size = 1ULL << 20;
+    size_t tt_mask = tt_size - 1;
+    std::unique_ptr<TTEntry[]> table;
+    std::atomic<uint8_t> current_generation{0};
+
+    constexpr int MATE_SCORE_THRESHOLD = 31000;
+
+    static inline int score_to_tt(int score, int ply) {
+        if (score >= MATE_SCORE_THRESHOLD) return score + ply;
+        if (score <= -MATE_SCORE_THRESHOLD) return score - ply;
+        return score;
+    }
+
+    static inline int score_from_tt(int score, int ply) {
+        if (score >= MATE_SCORE_THRESHOLD) return score - ply;
+        if (score <= -MATE_SCORE_THRESHOLD) return score + ply;
+        return score;
+    }
+
+    // Bit layout of TTEntry::data:
+    //   bits  0-15: move_data (uint16_t)
+    //   bits 16-31: score     (int16_t)
+    //   bits 32-47: depth     (int16_t)
+    //   bits 48-55: flag      (uint8_t)
+    //   bits 56-63: gen       (uint8_t)
+    static inline uint64_t pack_entry(uint16_t move_data, int score, int depth, HashFlag flag, uint8_t gen) {
+        int clamped_score = std::clamp(score, -32767, 32767);
+        int clamped_depth = std::clamp(depth, -1, 32767);
+        return static_cast<uint64_t>(move_data)
+             | (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(clamped_score))) << 16)
+             | (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(clamped_depth))) << 32)
+             | (static_cast<uint64_t>(static_cast<uint8_t>(flag)) << 48)
+             | (static_cast<uint64_t>(gen) << 56);
+    }
+
+    static inline uint16_t unpack_move(uint64_t d) { return static_cast<uint16_t>(d & 0xFFFFULL); }
+    static inline int unpack_score(uint64_t d) { return static_cast<int>(static_cast<int16_t>((d >> 16) & 0xFFFFULL)); }
+    static inline int unpack_depth(uint64_t d) { return static_cast<int>(static_cast<int16_t>((d >> 32) & 0xFFFFULL)); }
+    static inline HashFlag unpack_flag(uint64_t d) { return static_cast<HashFlag>((d >> 48) & 0xFFULL); }
+    static inline uint8_t unpack_gen(uint64_t d) { return static_cast<uint8_t>((d >> 56) & 0xFFULL); }
 
     // Fast pseudo-random number generator for Zobrist keys
     uint64_t rand64() {
@@ -31,18 +70,33 @@ namespace TT {
         for (int i = 0; i < 16; ++i) castling_keys[i] = rand64();
         for (int i = 0; i < 64; ++i) ep_keys[i] = rand64();
 
-        table.resize(TT_SIZE);
+        resize(16);
+    }
+
+    void resize(size_t mb) {
+        mb = std::clamp<size_t>(mb, 1, 1024);
+        size_t target_entries = (mb * 1024ULL * 1024ULL) / sizeof(TTEntry);
+        size_t pow2_entries = 1;
+        while ((pow2_entries << 1) <= target_entries) {
+            pow2_entries <<= 1;
+        }
+        tt_size = pow2_entries;
+        tt_mask = tt_size - 1;
+        table = std::make_unique<TTEntry[]>(tt_size);
         clear();
     }
 
     void clear() {
-        for (int i = 0; i < TT_SIZE; ++i) {
-            table[i].key = 0;
-            table[i].depth = -1;
-            table[i].score = 0;
-            table[i].flag = HASH_ALPHA;
-            table[i].move_data = 0;
+        const uint64_t empty_data = pack_entry(0, 0, -1, HASH_ALPHA, 0);
+        current_generation.store(0, std::memory_order_relaxed);
+        for (size_t i = 0; i < tt_size; ++i) {
+            table[i].data.store(empty_data, std::memory_order_relaxed);
+            table[i].key.store(0ULL, std::memory_order_relaxed);
         }
+    }
+
+    void new_search() {
+        current_generation.fetch_add(1, std::memory_order_relaxed);
     }
 
     uint64_t generate_hash(const Board& board) {
@@ -65,43 +119,60 @@ namespace TT {
         return h;
     }
 
-    void record(uint64_t key, int depth, int score, HashFlag flag, Move move) {
-        int index = key % TT_SIZE;
-        // Always replace schema (simple but effective)
-        table[index].key = key;
-        table[index].depth = depth;
-        table[index].score = score;
-        table[index].flag = flag;
-        if (move.from() != move.to()) {
-            // Reconstruct the 16 bit Move integer from memory safely
-            table[index].move_data = (move.flags() << 12) | (move.to() << 6) | move.from();
+    void record(uint64_t key, int depth, int score, HashFlag flag, Move move, int ply) {
+        TTEntry& entry = table[key & tt_mask];
+        const uint8_t gen = current_generation.load(std::memory_order_relaxed);
+
+        const uint64_t old_data = entry.data.load(std::memory_order_relaxed);
+        const uint64_t old_key = entry.key.load(std::memory_order_relaxed);
+        const bool same_pos = ((old_key ^ old_data) == key);
+        const int old_depth = unpack_depth(old_data);
+        const uint8_t old_gen = unpack_gen(old_data);
+
+        // Protect deeper same-generation entries from shallow q-search overwrites.
+        if (!same_pos && old_gen == gen && depth < old_depth) {
+            return;
         }
+        if (same_pos && old_gen == gen && depth < old_depth && flag != HASH_EXACT) {
+            return;
+        }
+
+        // Only preserve the previous move when updating the exact same position.
+        uint16_t move_data = move.raw();
+        if (move.is_null()) {
+            move_data = same_pos ? unpack_move(old_data) : 0;
+        }
+
+        const int normalized_score = score_to_tt(score, ply);
+        const uint64_t packed = pack_entry(move_data, normalized_score, depth, flag, gen);
+        entry.data.store(packed, std::memory_order_relaxed);
+        entry.key.store(key ^ packed, std::memory_order_relaxed);
     }
 
-    bool probe(uint64_t key, int depth, int alpha, int beta, int& return_score, Move& return_move) {
-        int index = key % TT_SIZE;
-        TTEntry& entry = table[index];
+    bool probe(uint64_t key, int depth, int alpha, int beta, int ply, int& return_score, Move& return_move, bool allow_cutoff) {
+        TTEntry& entry = table[key & tt_mask];
+        const uint64_t d = entry.data.load(std::memory_order_relaxed);
+        const uint64_t k = entry.key.load(std::memory_order_relaxed);
 
-        if (entry.key == key) {
-            return_move = Move(
-                static_cast<Square>(entry.move_data & 0x3F),
-                static_cast<Square>((entry.move_data >> 6) & 0x3F),
-                entry.move_data >> 12
-            );
+        if ((k ^ d) == key) {
+            const int entry_depth = unpack_depth(d);
+            if (entry_depth < 0) {
+                return false;
+            }
+            return_move = Move(unpack_move(d));
 
-            if (entry.depth >= depth) {
-                // Return exact evaluations
-                if (entry.flag == HASH_EXACT) {
-                    return_score = entry.score;
+            if (allow_cutoff && entry_depth >= depth) {
+                const int entry_score = score_from_tt(unpack_score(d), ply);
+                const HashFlag entry_flag = unpack_flag(d);
+                if (entry_flag == HASH_EXACT) {
+                    return_score = entry_score;
                     return true;
                 }
-                // Return lower bound optimizations
-                if (entry.flag == HASH_ALPHA && entry.score <= alpha) {
+                if (entry_flag == HASH_ALPHA && entry_score <= alpha) {
                     return_score = alpha;
                     return true;
                 }
-                // Return upper bound optimizations
-                if (entry.flag == HASH_BETA && entry.score >= beta) {
+                if (entry_flag == HASH_BETA && entry_score >= beta) {
                     return_score = beta;
                     return true;
                 }

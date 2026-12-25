@@ -1,63 +1,55 @@
-<h1 align="center">
-  <br>VibeChess
-  <br>
-</h1>
-<h4 align="center">An elite tournament-tier C++ UCI Chess Engine engineered from scratch.</h4>
+# VibeChess
 
-<p align="center">
-  <img src="https://img.shields.io/badge/C++-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++">
-  <img src="https://img.shields.io/badge/CMake-064F8C?style=for-the-badge&logo=cmake&logoColor=white" alt="CMake">
-  <img src="https://img.shields.io/badge/ELO-1635+-brightgreen?style=for-the-badge" alt="ELO">
-</p>
+A pure classical C++20 UCI chess engine built from scratch with bitboards, lockless Lazy SMP, and alpha-beta search. No neural networks or external engine dependencies.
 
-VibeChess is a powerful, lightning-fast classical chess engine natively built in C++. By utilizing hardware-level Bitboards and a massive suite of Alpha-Beta pruning extensions, it calculates millions of positions per second and currently competes at a **1635+ ELO** standard.
+## Architecture
 
-*Note: VibeChess is a pure "Classical" AI. Every drop of positional intuition was mathematically hardcoded. It uses no external Neural Networks or Machine Learning models.*
+### Board Representation & Move Generation
+* **Precomputed Magic Bitboards:** `O(1)` sliding piece attack lookups using embedded, collision-verified 64-bit magic constants (`src/magic.cpp`).
+* **Incremental Zobrist Hashing:** Rolling 64-bit hash updated on every `make_move` and `make_null_move` (`src/board.cpp`).
+* **Stack-Allocated Move Lists:** Fixed-size `MoveGen::MoveList` with a captures/promotions-only mode for quiescence search (`src/movegen.h`).
+* **Strict FEN Validation:** Rejects malformed/short FENs, strips impossible castling rights when rooks are absent, and guards king lookups.
+* **Draw Detection:** Threefold repetition (across game history and search tree), 50-move rule (deferring to checkmate when in check), and insufficient material (`K vs K`, `K+N vs K`, `K+B vs K`, same-colored `K+B vs K+B`).
 
-## ⚡ Core Architecture
+### Search
+* **Lazy SMP:** Multi-threaded search via `std::thread`, thread-local node counters (flushed periodically), depth-staggered helper workers, and immediate stop broadcasting on fixed-depth completion or UCI `stop`.
+* **Lockless XOR Transposition Table:** 16-byte atomic entries (`key ^ data`), configurable `Hash` size (1–1024 MB, default 16 MB), generation-aware depth-preferred replacement, and ply-normalized mate scores.
+* **Alpha-Beta Core:** Iterative deepening, aspiration windows with fail-high break, PVS, quiescence search with check evasions and leaf checkmate detection, null-move pruning (with consecutive-null and PV guards), reverse futility pruning, futility pruning, late-move pruning, late-move reductions, capped check extensions, ply-indexed killer moves, gravity-capped history heuristics, lazy move picking, and a triangular PV table.
+* **Static Exchange Evaluation (SEE):** Iterative swap-list exchange evaluator supporting all piece types, x-ray discoveries, en passant, exact promotion pieces, and thresholds.
 
-### Move Generation & Bitboards
-*   **Magic Bitboards**: Implemented for `O(1)` sliding piece move generation using sparse pseudo-random 64-bit array caching.
-*   **Zobrist Hashing**: A rolling dynamic 64-bit hash creating a unique fingerprint for every board state instantly.
+### Evaluation
+* **Tapered Evaluation:** PeSTO middlegame/endgame piece values with piece-square tables, bishop pair bonus, open/semi-open rook files, rook on the 7th, doubled/isolated/passed pawn evaluation (without double-counting doubled passed pawns), knight/bishop/rook mobility, rank-aware pawn-shield king safety, and side-to-move tempo.
 
-### Elite Search Algorithms
-*   **Lazy SMP (Symmetric Multiprocessing)**: Multi-threaded scaling via `std::thread` and `thread_local` memory isolation, effortlessly crunching millions of nodes cooperatively.
-*   **Quiescence TT Caching**: The engine caches its tactical Quiescence blast sequences natively inside the Transposition Table, preventing massive redundant recalculations.
-*   **Incremental Aspiration Windows**: Tight bounds placed on the search branch that dynamically double during Fail-Highs/Lows to prevent explosive Horizon recalculations.
-*   **Iterative Deepening**: Dynamically broadens its search depth progressively, preventing time-outs and heavily seeding the hash cache. 
+### UCI Support
+* Asynchronous background search thread so `stop` and `quit` respond immediately.
+* Options: `Threads` (1–128, default 1), `Hash` (1–1024 MB, default 16), `Clear Hash`.
+* Commands: `uci`, `isready`, `ucinewgame`, `setoption`, `position startpos|fen ... moves ...`, `go depth|movetime|wtime|btime|winc|binc|movestogo|nodes|infinite`, `stop`, `perft <depth>`, `d`, `quit`.
+* Outputs `info depth ... score cp|mate ... nodes ... nps ... time ... pv ...` and `bestmove 0000` on checkmate/stalemate.
 
-### Pruning Arsenal
-*   **Futility & Reverse Futility (RFP)**: Aggressively cuts off branches where the engine's static evaluation proves the position is mathematically unrecoverable.
-*   **Static Exchange Evaluation (SEE)**: Trims losing capture sequences mechanically without ever simulating the board states.
-*   **Late Move Pruning (LMP) & Reductions (LMR)**: Dynamically skips or aggressively weakens calculation depth for poorly ordered quiet moves.
-*   **Null Move Pruning (NMP)**: Deliberately simulates "skipping a turn" to trigger massive cutoff bombs.
+## Build
 
----
-
-## 🛠️ Compilation
-
-VibeChess utilizes `CMake` as its build system. Use `Release` mode when testing, as `Debug` mode disables loop unrolling and is catastrophically slower.
+Requires a C++20 compiler and CMake 3.10+.
 
 ```bash
-mkdir build
-cd build
-cmake ..
-cmake --build . --config Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
 ```
 
-## 🎮 Playing the Engine
+The compiled executable is placed at `build/engine` (Linux/macOS) or `build/Release/engine.exe` / `build/engine.exe` (Windows).
 
-VibeChess operates strictly on the Universal Chess Interface (UCI). You can load the compiled `engine.exe` directly into any standard GUI (such as **Arena Chess, En Croissant, or CuteChess**) to visually play against it natively!
+## Testing & Benchmarking
 
-To interface inside the terminal:
+Run the smoke and correctness test suite (UCI handshake, perft, `stop`, mate/stalemate `0000`, malformed FEN handling, castling safety, node limits):
+
 ```bash
-> ./engine
-uci
-id name VibeChess
-uciok
-setoption name Threads value 4
-position startpos moves e2e4 e7e5 
-go movetime 1000
-... (engine calculates)
-bestmove g1f3
+python3 test_engine.py
 ```
+
+Download `fastchess` and Stockfish 16.1 (plus generate a 20-opening PGN suite) and run a calibrated gauntlet:
+
+```bash
+python3 setup_elo_test.py
+python3 run_elo_test.py
+```
+
+> **Note on Elo ratings:** Previous local gauntlets against Stockfish 16.1's `UCI_Elo` (1800–2600) and `Skill Level` (5–15) bots placed VibeChess around **~2287–2356 Stockfish `UCI_Elo`** single-threaded (`tc=2+0.02`, 200 games each). Stockfish's strength limiters inject tactical blunders that fast classical alpha-beta engines punish heavily, so real CCRL-equivalent strength against non-blundering classical engines will differ.
