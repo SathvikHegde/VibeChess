@@ -1,5 +1,9 @@
 #pragma once
 #include "types.h"
+#if defined(__BMI2__) && !defined(__znver1) && !defined(__znver2)
+#include <immintrin.h>
+#define USE_PEXT 1
+#endif
 
 namespace Magics {
     // Array sizes depend on the maximum number of bits in the mask
@@ -20,14 +24,22 @@ namespace Magics {
     void init();
     
     inline Bitboard get_bishop_attacks(Square sq, Bitboard blockers) {
+#ifdef USE_PEXT
+        return bishop_table[sq][_pext_u64(blockers, bishop_masks[sq])];
+#else
         blockers &= bishop_masks[sq];
         int index = static_cast<int>((blockers * bishop_magics[sq]) >> bishop_shifts[sq]);
         return bishop_table[sq][index];
+#endif
     }
     
     inline Bitboard get_rook_attacks(Square sq, Bitboard blockers) {
+#ifdef USE_PEXT
+        return rook_table[sq][_pext_u64(blockers, rook_masks[sq])];
+#else
         blockers &= rook_masks[sq];
         int index = static_cast<int>((blockers * rook_magics[sq]) >> rook_shifts[sq]);
         return rook_table[sq][index];
+#endif
     }
 }

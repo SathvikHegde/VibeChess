@@ -152,7 +152,8 @@ namespace UCI {
                 join_search(search_thread, true);
 
                 int depth = 0;
-                long long time_allocated = -1;
+                long long hard_time = -1;
+                long long soft_time = -1;
                 long long node_limit = -1;
                 int wtime = 0, btime = 0, movetime = 0;
                 int winc = 0, binc = 0, movestogo = 0;
@@ -172,29 +173,37 @@ namespace UCI {
                 }
 
                 if (infinite) {
-                    time_allocated = -1;
+                    hard_time = -1;
+                    soft_time = -1;
                     depth = 0;
                 } else if (movetime > 0) {
-                    time_allocated = std::max(10LL, static_cast<long long>(movetime) - 25LL);
+                    hard_time = std::max(10LL, static_cast<long long>(movetime) - 25LL);
+                    soft_time = -1;
                 } else if (wtime > 0 || btime > 0) {
                     int my_time = (board.side_to_move == WHITE) ? wtime : btime;
                     int my_inc = (board.side_to_move == WHITE) ? winc : binc;
-                    int divider = (movestogo > 0) ? std::max(1, movestogo + 1) : 30;
-                    long long overhead = std::min<long long>(25, std::max(5, my_time / 10));
-                    long long alloc = (my_time / divider) + (my_inc * 3 / 4) - overhead;
+                    int divider = (movestogo > 0) ? std::max(1, movestogo + 1) : 28;
+                    long long overhead = std::min<long long>(15, std::max(4, my_time / 16));
                     long long max_alloc = std::max(1LL, static_cast<long long>(my_time) - overhead);
-                    time_allocated = std::clamp(alloc, 1LL, max_alloc);
+                    long long base_alloc = (my_time / divider) + (my_inc * 3 / 4) - overhead;
+                    soft_time = std::clamp(base_alloc, 1LL, max_alloc);
+                    hard_time = std::clamp(std::max(soft_time * 3, base_alloc + my_time / 15), 1LL, max_alloc);
                 } else if (depth == 0 && node_limit <= 0) {
                     depth = 6; // Default fallback when no limit is given
                 }
 
                 Board search_board = board;
                 std::vector<uint64_t> search_history = game_history;
-                search_thread = std::thread([search_board, search_history, depth, time_allocated, node_limit]() mutable {
+                search_thread = std::thread([search_board, search_history, depth, hard_time, soft_time, node_limit]() mutable {
                     Search::set_position_history(search_history);
-                    Move best_move = Search::find_best_move(search_board, depth, time_allocated, node_limit);
+                    Move best_move = Search::find_best_move(search_board, depth, hard_time, node_limit, soft_time, false);
                     std::cout << "bestmove " << best_move.to_string() << std::endl;
                 });
+            } else if (command == "bench") {
+                join_search(search_thread, true);
+                int depth = 9;
+                if (iss >> depth && depth < 1) depth = 9;
+                Search::bench(depth);
             } else if (command == "perft") {
                 join_search(search_thread, true);
                 int depth = 1;

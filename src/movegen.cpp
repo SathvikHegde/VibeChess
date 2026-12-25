@@ -70,8 +70,11 @@ namespace MoveGen {
         }
     }
 
-    void generate_moves(const Board& board, MoveList& moves, bool captures_only) {
+    void generate_moves(const Board& board, MoveList& moves, GenMode mode) {
         moves.clear();
+
+        const bool gen_caps = (mode != GEN_QUIETS);
+        const bool gen_quiets = (mode != GEN_CAPTURES);
 
         Color us = board.side_to_move;
         Color them = (us == WHITE) ? BLACK : WHITE;
@@ -79,7 +82,7 @@ namespace MoveGen {
         Bitboard their_pieces = board.colors[them];
         Bitboard occupied = board.all_pieces;
         Bitboard empty = ~occupied;
-        Bitboard targets = captures_only ? their_pieces : ~our_pieces;
+        Bitboard targets = (mode == GEN_CAPTURES) ? their_pieces : ((mode == GEN_QUIETS) ? empty : ~our_pieces);
 
         // --- PAWNS ---
         Bitboard pawns = board.pieces[us][PAWN];
@@ -96,10 +99,11 @@ namespace MoveGen {
             if (single_idx >= 0 && single_idx < 64) {
                 Square single_push_sq = static_cast<Square>(single_idx);
                 if (Bitboards::get_bit(empty, single_push_sq)) {
-                    if (!captures_only || Types::rank_of(from) == promo_from_rank) {
+                    bool is_promo_push = (Types::rank_of(from) == promo_from_rank);
+                    if ((is_promo_push && gen_caps) || (!is_promo_push && gen_quiets)) {
                         add_pawn_moves(moves, from, single_push_sq, QUIET_MOVE);
                     }
-                    if (!captures_only && Types::rank_of(from) == start_rank) {
+                    if (gen_quiets && Types::rank_of(from) == start_rank) {
                         int double_idx = from_sq + double_push_offset;
                         if (double_idx >= 0 && double_idx < 64) {
                             Square double_push_sq = static_cast<Square>(double_idx);
@@ -111,18 +115,20 @@ namespace MoveGen {
                 }
             }
 
-            // Captures
-            Bitboard attacks = pawn_attacks[us][from_sq] & their_pieces;
-            while (attacks) {
-                int to_sq = Bitboards::pop_lsb(attacks);
-                add_pawn_moves(moves, from, static_cast<Square>(to_sq), CAPTURE);
-            }
+            if (gen_caps) {
+                // Captures
+                Bitboard attacks = pawn_attacks[us][from_sq] & their_pieces;
+                while (attacks) {
+                    int to_sq = Bitboards::pop_lsb(attacks);
+                    add_pawn_moves(moves, from, static_cast<Square>(to_sq), CAPTURE);
+                }
 
-            // En Passant
-            if (board.en_passant != NO_SQUARE) {
-                Bitboard ep_bb = 1ULL << board.en_passant;
-                if (pawn_attacks[us][from_sq] & ep_bb) {
-                    moves.push_back(Move(from, board.en_passant, EP_CAPTURE));
+                // En Passant
+                if (board.en_passant != NO_SQUARE) {
+                    Bitboard ep_bb = 1ULL << board.en_passant;
+                    if (pawn_attacks[us][from_sq] & ep_bb) {
+                        moves.push_back(Move(from, board.en_passant, EP_CAPTURE));
+                    }
                 }
             }
         }
@@ -196,7 +202,7 @@ namespace MoveGen {
                 moves.push_back(Move(from, to, flags));
             }
 
-            if (!captures_only) {
+            if (gen_quiets) {
                 if (us == WHITE) {
                     if ((board.castling_rights & 1) &&
                         Bitboards::get_bit(board.pieces[WHITE][ROOK], H1) &&
@@ -249,9 +255,10 @@ namespace MoveGen {
         uint64_t nodes = 0;
         
         for (const Move& m : moves) {
-            Board next = board;
-            if (next.make_move(m)) {
-                nodes += perft(next, depth - 1);
+            UndoState undo;
+            if (board.make_move(m, undo)) {
+                nodes += perft(board, depth - 1);
+                board.unmake_move(m, undo);
             }
         }
         return nodes;
@@ -271,16 +278,11 @@ namespace MoveGen {
     }
 
     static inline PieceType piece_type_on(const Board& board, Color side, Square sq) {
-        for (int p = PAWN; p <= KING; ++p) {
-            if (Bitboards::get_bit(board.pieces[side][p], sq)) {
-                return static_cast<PieceType>(p);
-            }
-        }
-        return NO_PIECE_TYPE;
+        return board.piece_at(side, sq);
     }
 
     bool see_capture(const Board& board, const Move& move, int threshold) {
-        if (!move.is_capture() && !move.is_promotion()) return 0 >= threshold;
+        if (move.flags() == KING_CASTLE || move.flags() == QUEEN_CASTLE) return 0 >= threshold;
 
         Square from = move.from();
         Square to = move.to();
@@ -314,6 +316,9 @@ namespace MoveGen {
         int gain[32];
         int d = 0;
         gain[0] = victim_val + promo_gain - threshold;
+        if (gain[0] < 0) return false;
+        int balance = gain[0] - Eval::piece_values[piece_on_sq];
+        if (balance >= 0) return true;
         occupied &= ~(1ULL << from);
 
         Color side = them;

@@ -34,9 +34,13 @@ namespace MoveGen {
     Bitboard get_rook_attacks(Square sq, Bitboard blockers);
     Bitboard get_queen_attacks(Square sq, Bitboard blockers);
 
+    enum GenMode { GEN_ALL = 0, GEN_CAPTURES = 1, GEN_QUIETS = 2 };
+
     // Generate pseudo-legal moves into a stack-allocated MoveList.
-    // When captures_only is true, generates only captures, en passant, and promotions.
-    void generate_moves(const Board& board, MoveList& moves, bool captures_only = false);
+    void generate_moves(const Board& board, MoveList& moves, GenMode mode);
+    inline void generate_moves(const Board& board, MoveList& moves, bool captures_only = false) {
+        generate_moves(board, moves, captures_only ? GEN_CAPTURES : GEN_ALL);
+    }
 
     // Check if a square is attacked by a given color
     bool is_square_attacked(const Board& board, Square sq, Color by_color);

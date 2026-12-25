@@ -3,18 +3,28 @@
 #include "board.h"
 #include "move.h"
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 enum HashFlag : uint8_t {
-    HASH_EXACT = 0,
-    HASH_ALPHA = 1,
-    HASH_BETA = 2
+    HASH_NONE = 0,
+    HASH_EXACT = 1,
+    HASH_ALPHA = 2,
+    HASH_BETA = 3
 };
 
-// Lockless XOR-verified transposition table entry (16 bytes, safe for concurrent Lazy SMP access).
+constexpr int TT_NO_EVAL = 32767;
+constexpr int TT_BUCKET_SIZE = 4;
+
+// Lockless XOR-verified transposition table entry (16 bytes).
+// Four entries fit cleanly in a single 64-byte cache line.
 struct TTEntry {
     std::atomic<uint64_t> key{0};
     std::atomic<uint64_t> data{0};
+};
+
+struct alignas(64) TTBucket {
+    TTEntry entries[TT_BUCKET_SIZE];
 };
 
 namespace TT {
@@ -26,9 +36,11 @@ namespace TT {
     void init();
     void resize(size_t mb);
     uint64_t generate_hash(const Board& board);
+    uint64_t generate_pawn_hash(const Board& board);
 
     void clear();
     void new_search();
-    void record(uint64_t key, int depth, int score, HashFlag flag, Move move, int ply = 0);
-    bool probe(uint64_t key, int depth, int alpha, int beta, int ply, int& return_score, Move& return_move, bool allow_cutoff = true);
+    void prefetch(uint64_t key);
+    void record(uint64_t key, int depth, int score, int static_eval, HashFlag flag, Move move, int ply = 0, bool is_pv = false);
+    bool probe(uint64_t key, int& tt_depth, int& tt_score, int& tt_eval, HashFlag& tt_flag, Move& tt_move, int ply = 0, bool* out_pv = nullptr);
 }

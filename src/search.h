@@ -16,5 +16,9 @@ namespace Search {
     void set_position_history(const std::vector<uint64_t>& hashes);
 
     // Finds the best move using Lazy SMP Alpha-Beta search with iterative deepening.
-    Move find_best_move(Board& board, int target_depth, long long time_allocated_ms = -1, long long node_limit = -1);
+    Move find_best_move(Board& board, int target_depth, long long hard_time_ms = -1,
+                        long long node_limit = -1, long long soft_time_ms = -1, bool silent = false);
+
+    // Fixed-depth deterministic benchmark across a suite of positions.
+    void bench(int depth = 9);
 }

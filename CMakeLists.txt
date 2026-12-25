@@ -22,12 +22,15 @@ add_executable(engine
     src/uci.cpp
     src/tt.cpp
     src/magic.cpp
+    src/kpk.cpp
 )
 
 if(MSVC)
-    target_compile_options(engine PRIVATE /W4)
+    target_compile_options(engine PRIVATE /W4 $<$<CONFIG:Release>:/O2 /GL>)
+    target_link_options(engine PRIVATE $<$<CONFIG:Release>:/LTCG>)
 else()
-    target_compile_options(engine PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(engine PRIVATE -Wall -Wextra -Wpedantic $<$<CONFIG:Release>:-O3 -march=native -flto>)
+    target_link_options(engine PRIVATE $<$<CONFIG:Release>:-flto>)
 endif()
 
 target_link_libraries(engine PRIVATE Threads::Threads)

@@ -159,7 +159,11 @@ namespace Magics {
             int num_b_occ = 1 << b_bits;
             for (int i = 0; i < num_b_occ; i++) {
                 Bitboard occ = set_occupancy(i, b_bits, bishop_masks[sq]);
+#ifdef USE_PEXT
+                int idx = static_cast<int>(_pext_u64(occ, bishop_masks[sq]));
+#else
                 int idx = static_cast<int>((occ * bishop_magics[sq]) >> bishop_shifts[sq]);
+#endif
                 Bitboard atk = get_bishop_attacks_slow(static_cast<Square>(sq), occ);
                 if (b_used[idx] && bishop_table[sq][idx] != atk) {
                     std::cerr << "Fatal: bishop magic collision on square " << sq << "\n";
@@ -174,7 +178,11 @@ namespace Magics {
             int num_r_occ = 1 << r_bits;
             for (int i = 0; i < num_r_occ; i++) {
                 Bitboard occ = set_occupancy(i, r_bits, rook_masks[sq]);
+#ifdef USE_PEXT
+                int idx = static_cast<int>(_pext_u64(occ, rook_masks[sq]));
+#else
                 int idx = static_cast<int>((occ * rook_magics[sq]) >> rook_shifts[sq]);
+#endif
                 Bitboard atk = get_rook_attacks_slow(static_cast<Square>(sq), occ);
                 if (r_used[idx] && rook_table[sq][idx] != atk) {
                     std::cerr << "Fatal: rook magic collision on square " << sq << "\n";
